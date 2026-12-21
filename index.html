@@ -15,6 +15,11 @@
     <meta property="og:title" content="12/22 QA C、D組 Q3、Q4聚餐">
     <meta property="og:description" content="QA C、D組 Q3、4 聚餐活動｜12/22 高雄島語自助餐廳｜11:30-15:00 高雄漢神百貨本館8F，點我登記報名">
     <meta property="og:url" content="https://ialyanny.github.io/1222-qa-island-rsvp/">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <!-- GitHub Pages 不能設 HTTP header，用 meta CSP 限制可連線的來源（inline script/style 仍需 unsafe-inline） -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://*.supabase.co wss://*.supabase.co; img-src 'self' data:; base-uri 'none'; form-action 'self'">
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://nutkocotbncqxgvjkfxi.supabase.co" crossorigin>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
     <style>
         :root {
@@ -365,6 +370,8 @@
         .tag-yes { background: #d1fae5; color: #065f46; }
         .tag-no { background: #fee2e2; color: #991b1b; }
         .tag-me { background: #dbeafe; color: #1e40af; }
+        .tag-group { background: #ede9fe; color: #5b21b6; }
+        .tag-ungrouped { background: #fef3c7; color: #92400e; }
         .seat-badge {
             background: #eff6ff;
             color: var(--primary-light);
@@ -383,7 +390,7 @@
             border-top: 1px solid #f1f5f9;
             padding-top: 8px;
             font-size: 0.78rem;
-            color: #94a3b8;
+            color: #64748b;
         }
         .btn-del {
             color: var(--danger);
@@ -395,7 +402,9 @@
             font-weight: 600;
             font-size: 0.76rem;
         }
-        .empty { text-align: center; color: #94a3b8; padding: 28px; }
+        .empty { text-align: center; color: #64748b; padding: 28px; }
+        button:focus-visible, a:focus-visible { outline: 3px solid rgba(37, 99, 235, 0.45); outline-offset: 2px; }
+        .mine-clear { margin-left: 8px; border: 1px solid #6ee7b7; background: #ffffff; color: #047857; border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; font-weight: 700; cursor: pointer; }
 
         .hidden { display: none !important; }
         .toast {
@@ -430,6 +439,7 @@
 </head>
 <body>
 
+<noscript><div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:14px;padding:14px;margin-bottom:14px;font-weight:700;text-align:center">此報名頁需要啟用 JavaScript 才能登記與看統計，請改用瀏覽器開啟或啟用 JavaScript。</div></noscript>
 <div class="container">
     <div id="demoFlag" class="demo-flag hidden">🧪 示範模式：資料只存在這個瀏覽器分頁，不會寫入資料庫</div>
 
@@ -453,8 +463,8 @@
     </div>
 
     <div class="tabs" role="tablist">
-        <button class="tab-btn active" id="tabFormBtn" role="tab" onclick="switchTab('form')">✍️ 我要登記 / 修改</button>
-        <button class="tab-btn" id="tabAdminBtn" role="tab" onclick="switchTab('admin')">📊 統計（<span id="navCount">0</span> 位）</button>
+        <button class="tab-btn active" id="tabFormBtn" role="tab" aria-selected="true" onclick="switchTab('form')">✍️ 我要登記 / 修改</button>
+        <button class="tab-btn" id="tabAdminBtn" role="tab" aria-selected="false" onclick="switchTab('admin')">📊 統計（<span id="navCount">0</span> 位）</button>
     </div>
 
     <!-- 報名表單 -->
@@ -566,6 +576,8 @@
             </div>
         </div>
 
+        <div class="stats-grid hidden" id="groupStats"></div>
+
         <div class="admin-actions">
             <button class="btn-outline full-col" onclick="copySummary()">📋 一鍵複製統計（貼 LINE / Teams）</button>
             <button class="btn-outline" onclick="fetchRecords(true)">🔄 重新整理</button>
@@ -574,11 +586,11 @@
 
         <div class="list-tools">
             <input type="search" id="searchBox" placeholder="🔍 搜尋姓名或備註" oninput="renderList()">
-            <div class="filter-row">
-                <button class="filter-chip active" data-filter="all" onclick="setFilter('all')">全部</button>
-                <button class="filter-chip" data-filter="yes" onclick="setFilter('yes')">⭕ 參加</button>
-                <button class="filter-chip" data-filter="no" onclick="setFilter('no')">❌ 不克參加</button>
-                <button class="filter-chip" data-filter="note" onclick="setFilter('note')">💬 有備註</button>
+            <div class="filter-row" id="filterRow">
+                <button class="filter-chip active" data-filter="all" aria-pressed="true" onclick="setFilter('all')">全部</button>
+                <button class="filter-chip" data-filter="yes" aria-pressed="false" onclick="setFilter('yes')">⭕ 參加</button>
+                <button class="filter-chip" data-filter="no" aria-pressed="false" onclick="setFilter('no')">❌ 不克參加</button>
+                <button class="filter-chip" data-filter="note" aria-pressed="false" onclick="setFilter('note')">💬 有備註</button>
             </div>
         </div>
 
@@ -614,6 +626,14 @@
         capacity: null,                           // 總人數上限，例如 40；null = 不限
         maxGuests: 10,                            // 每人最多可攜伴幾位（大人、兒童各自）
         askVeg: true,                             // 是否詢問素食人數
+        // 依姓名分組統計（統計卡、名單標籤、複製摘要、CSV 都會分組）；
+        // 不在名單內的新登記會列「未分組」。不用分組就填 null。
+        groups: {
+            'C組': ['蕭大成', '吳文照', '魏振豐', '陳慶和', '郭榮吉', '楊淵元', '蔡和記', '林冠旭',
+                    '林延珈', '蘇大福', '邱明騰'],
+            'D組': ['張國楨', '李信賢', '黃有煌', '羅士平', '陳俊良', '蔡政原', '李政憲', '李俊賢',
+                    '楊蕓緁', '李志宏', '蔡佳宏', '蘇千美', '許力升', '楊介文', '郭武昌'],
+        },
     };
 
     // ---- Supabase 連線（所有活動共用，不用改）----
@@ -626,14 +646,30 @@
     // =========================================================================
     // 資料存取層
     // =========================================================================
-    const api = DEMO ? createDemoApi() : createSupabaseApi();
+    const api = DEMO ? createDemoApi()
+        : (window.supabase ? createSupabaseApi() : createUnavailableApi());
+
+    // CDN 載入失敗時不要整頁空白：活動資訊照常顯示，操作時給明確錯誤
+    function createUnavailableApi() {
+        const fail = async () => { throw new Error('連線元件載入失敗，請檢查網路後重新整理頁面'); };
+        return { list: fail, submit: fail, remove: fail, subscribe() {} };
+    }
 
     function createSupabaseApi() {
         const client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+        const COLUMNS = 'id,event_id,emp_name,attend_status,guest_adult,guest_child,veg_count,total_seats,note,created_at,updated_at';
+        let rpcListAvailable = null; // null=未試過；資料庫跑過 hardening 後改走 RPC，舊版自動退回直查
         return {
             async list() {
-                const { data, error } = await client.from(TABLE_NAME).select('*')
-                    .eq('event_id', EVENT.id).order('updated_at', { ascending: false });
+                if (rpcListAvailable !== false) {
+                    const { data, error } = await client.rpc('rsvp_list', { p_event_id: EVENT.id });
+                    if (!error) { rpcListAvailable = true; return data || []; }
+                    // 函式不存在（尚未跑 hardening）才退回直查；其他錯誤照樣拋出
+                    if (!['PGRST202', '42883'].includes(error.code)) throw error;
+                    rpcListAvailable = false;
+                }
+                const { data, error } = await client.from(TABLE_NAME).select(COLUMNS)
+                    .eq('event_id', EVENT.id).order('updated_at', { ascending: false }).limit(1000);
                 if (error) throw error;
                 return data || [];
             },
@@ -649,10 +685,13 @@
                 if (error) throw error;
                 return data === true;
             },
-            subscribe(onChange) {
+            subscribe(onChange, onStatus) {
+                // 只訂閱本活動的變更，不要收到其他活動的異動
                 client.channel('rsvp:' + EVENT.id)
-                    .on('postgres_changes', { event: '*', schema: 'public', table: TABLE_NAME }, onChange)
-                    .subscribe();
+                    .on('postgres_changes',
+                        { event: '*', schema: 'public', table: TABLE_NAME, filter: 'event_id=eq.' + EVENT.id },
+                        onChange)
+                    .subscribe(status => { if (onStatus) onStatus(status); });
             },
         };
     }
@@ -661,9 +700,9 @@
         let seq = 3;
         const now = Date.now();
         let rows = [
-            { id: 1, emp_name: '王小明', attend_status: '參加', guest_adult: 1, guest_child: 1, veg_count: 0, total_seats: 3, note: '需要 1 張兒童座椅', updated_at: new Date(now - 3600e3).toISOString() },
-            { id: 2, emp_name: '陳美玲', attend_status: '參加', guest_adult: 0, guest_child: 0, veg_count: 1, total_seats: 1, note: '', updated_at: new Date(now - 7200e3).toISOString() },
-            { id: 3, emp_name: '林志豪', attend_status: '不克參加', guest_adult: 0, guest_child: 0, veg_count: 0, total_seats: 0, note: '當天出差', updated_at: new Date(now - 9000e3).toISOString() },
+            { id: 1, emp_name: '王小明', attend_status: '參加', guest_adult: 1, guest_child: 1, veg_count: 0, total_seats: 3, note: '需要 1 張兒童座椅', created_at: new Date(now - 86400e3).toISOString(), updated_at: new Date(now - 3600e3).toISOString() },
+            { id: 2, emp_name: '陳美玲', attend_status: '參加', guest_adult: 0, guest_child: 0, veg_count: 1, total_seats: 1, note: '', created_at: new Date(now - 80000e3).toISOString(), updated_at: new Date(now - 7200e3).toISOString() },
+            { id: 3, emp_name: '林志豪', attend_status: '不克參加', guest_adult: 0, guest_child: 0, veg_count: 0, total_seats: 0, note: '當天出差', created_at: new Date(now - 70000e3).toISOString(), updated_at: new Date(now - 9000e3).toISOString() },
         ];
         return {
             async list() { return [...rows].sort((a, b) => b.updated_at.localeCompare(a.updated_at)); },
@@ -673,10 +712,10 @@
                     emp_name: p.name, attend_status: p.attend,
                     guest_adult: yes ? p.adult : 0, guest_child: yes ? p.child : 0,
                     veg_count: yes ? p.veg : 0, total_seats: yes ? 1 + p.adult + p.child : 0,
-                    note: p.note, updated_at: new Date().toISOString(),
+                    note: p.note, created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
                 };
                 const i = rows.findIndex(r => r.emp_name === p.name);
-                if (i >= 0) rows[i] = { ...rows[i], ...rec }; else rows.push({ id: ++seq, ...rec });
+                if (i >= 0) rows[i] = { ...rows[i], ...rec, created_at: rows[i].created_at }; else rows.push({ id: ++seq, ...rec });
             },
             async remove(id, pin) {
                 if (pin !== '0000') return false;
@@ -696,6 +735,9 @@
     let currentFilter = 'all';
     let myName = safeGet(MY_KEY);
     let prefilled = false;
+    let formDirty = false;   // 使用者已開始填寫時，不要被「我的報名」自動帶入覆蓋
+    let hasLoaded = false;   // 名單成功載入過才做同名覆蓋判斷
+    let realtimeOk = false;
 
     const $ = id => document.getElementById(id);
 
@@ -724,6 +766,17 @@
         $('rowVeg').classList.toggle('hidden', !EVENT.askVeg);
         $('vegCard').classList.toggle('hidden', !EVENT.askVeg);
         $('costCard').classList.toggle('hidden', !EVENT.adultPrice);
+        if (EVENT.groups) {
+            [...Object.keys(EVENT.groups), '未分組'].forEach(group => {
+                const b = document.createElement('button');
+                b.className = 'filter-chip';
+                b.dataset.filter = 'group:' + group;
+                b.setAttribute('aria-pressed', 'false');
+                b.textContent = group;
+                b.onclick = () => setFilter('group:' + group);
+                $('filterRow').appendChild(b);
+            });
+        }
         if (DEMO) $('demoFlag').classList.remove('hidden');
         updateDeadline();
         updateTotalPreview();
@@ -743,8 +796,9 @@
         if (closed) {
             bar.textContent = `⛔ 報名已於 ${fmtDate(d)} 截止`;
         } else {
-            const days = Math.ceil((d - Date.now()) / 86400e3);
-            bar.textContent = `⏳ 報名截止：${fmtDate(d)}（${days <= 1 ? '今天截止！' : `還有 ${days} 天`}）`;
+            const startOfDay = x => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+            const days = Math.round((startOfDay(d) - startOfDay(new Date())) / 86400e3);
+            bar.textContent = `⏳ 報名截止：${fmtDate(d)}（${days <= 0 ? '今天截止！' : days === 1 ? '明天截止！' : `還有 ${days} 天`}）`;
         }
         $('closedBanner').classList.toggle('hidden', !closed);
         $('submitBtn').disabled = closed;
@@ -756,6 +810,7 @@
     // 表單
     // =========================================================================
     function changeCount(type, delta) {
+        formDirty = true;
         if (type === 'veg') {
             const total = 1 + form.adult + form.child;
             form.veg = clamp(form.veg + delta, 0, total);
@@ -793,6 +848,7 @@
     }
 
     function setAttend(yes) {
+        formDirty = true;
         form.attend = yes;
         $('cardYes').setAttribute('aria-pressed', String(yes));
         $('cardNo').setAttribute('aria-pressed', String(!yes));
@@ -822,6 +878,7 @@
     function fillForm(r) {
         $('empName').value = r.emp_name;
         setAttend(r.attend_status === '參加');
+        formDirty = false;
         form.adult = r.guest_adult || 0;
         form.child = r.guest_child || 0;
         form.veg = r.veg_count || 0;
@@ -840,6 +897,8 @@
             $('empName').focus();
             return;
         }
+        if (!hasLoaded) await fetchRecords();
+        if (!hasLoaded && !confirm('名單尚未成功載入，無法確認是否已有同名登記。\n仍要送出嗎？（同名會覆蓋原本資料）')) return;
         const existing = findByName(name);
         if (existing && name !== myName &&
             !confirm(`「${name}」已經有人登記過了。\n確定是你本人，要覆蓋原本的資料嗎？`)) {
@@ -870,7 +929,7 @@
         btn.disabled = true;
         btn.textContent = '送出中…';
         try {
-            await api.submit(payload);
+            await withTimeout(api.submit(payload), 15000);
             myName = name;
             safeSet(MY_KEY, name);
             showToast(`✅「${name}」已${existing ? '更新' : '送出'}！`);
@@ -890,10 +949,29 @@
         const yes = r.attend_status === '參加';
         banner.innerHTML = `
             <b>✅ ${escapeHtml(r.emp_name)}，你已登記：${yes ? `參加，共 ${r.total_seats} 位` : '不克參加'}</b>
+            <button type="button" class="mine-clear" onclick="clearMine()">不是我</button>
             <div class="mine-sub">更新於 ${fmtDate(new Date(r.updated_at))}｜下方已帶入你的資料，修改後重新送出即可</div>`;
         banner.classList.remove('hidden');
         $('submitBtn').textContent = '更新我的登記';
-        if (!prefilled) { fillForm(r); prefilled = true; }
+        if (!prefilled && !formDirty && !$('empName').value.trim()) { fillForm(r); prefilled = true; }
+    }
+
+    // 共用裝置換人使用：清掉記住的姓名並重置表單
+    function clearMine() {
+        myName = null;
+        safeSet(MY_KEY, '');
+        prefilled = false;
+        $('empName').value = '';
+        $('note').value = '';
+        form.adult = 0; form.child = 0; form.veg = 0;
+        setAttend(true);
+        formDirty = false;
+        renderCounts();
+        $('mineBanner').classList.add('hidden');
+        $('submitBtn').textContent = '送出登記';
+        renderList();
+        checkNameConflict();
+        $('empName').focus();
     }
 
     // =========================================================================
@@ -905,11 +983,17 @@
         fetchTimer = setTimeout(fetchRecords, 300);
     }
 
+    let fetchSeq = 0;
     async function fetchRecords(manual) {
+        const seq = ++fetchSeq;
         try {
-            cachedRecords = await api.list();
-            $('connStatus').textContent = DEMO ? '🧪 示範模式' : '🟢 即時同步中';
+            const rows = await withTimeout(api.list(), 15000);
+            if (seq !== fetchSeq) return; // 較舊的回應不要蓋掉較新的資料
+            cachedRecords = rows;
+            hasLoaded = true;
+            updateConnStatus();
         } catch (err) {
+            if (seq !== fetchSeq) return;
             $('connStatus').textContent = '🔴 資料庫未連線';
             if (manual) showToast('❌ 讀取失敗：' + (err.message || err));
             return;
@@ -919,6 +1003,49 @@
         renderMine();
         checkNameConflict();
         if (manual === true) showToast('已更新');
+    }
+
+    function updateConnStatus() {
+        $('connStatus').textContent = DEMO ? '🧪 示範模式'
+            : realtimeOk ? '🟢 即時同步中' : '🟡 已連線（定時更新）';
+    }
+
+    // 單筆應付金額：大人（含本人＋攜伴大人）× adultPrice，兒童依 childPrice（null = 另計不含）
+    function recordCost(r) {
+        if (r.attend_status !== '參加' || !EVENT.adultPrice) return 0;
+        return (1 + (r.guest_adult || 0)) * EVENT.adultPrice
+            + (r.guest_child || 0) * (EVENT.childPrice || 0);
+    }
+
+    // 分組：依 EVENT.groups 的姓名名單；不在名單內回傳「未分組」，沒設定分組回傳 null
+    function groupOf(name) {
+        if (!EVENT.groups) return null;
+        for (const [group, members] of Object.entries(EVENT.groups)) {
+            if (members.includes(name)) return group;
+        }
+        return '未分組';
+    }
+
+    function groupNames(records) {
+        if (!EVENT.groups) return [];
+        const names = Object.keys(EVENT.groups);
+        if (records.some(r => groupOf(r.emp_name) === '未分組')) names.push('未分組');
+        return names;
+    }
+
+    function computeGroupStats(records) {
+        return groupNames(records).map(group => {
+            const rows = records.filter(r => groupOf(r.emp_name) === group);
+            const yes = rows.filter(r => r.attend_status === '參加');
+            return {
+                group,
+                staffYes: yes.length,
+                staffNo: rows.length - yes.length,
+                guests: yes.reduce((s, r) => s + (r.guest_adult || 0) + (r.guest_child || 0), 0),
+                totalSeat: yes.reduce((s, r) => s + (r.total_seats || 0), 0),
+                cost: yes.reduce((s, r) => s + recordCost(r), 0),
+            };
+        });
     }
 
     function computeStats(records) {
@@ -952,6 +1079,17 @@
             ? `大人 ${s.adults} 位；兒童 ${s.guestChild} 位另計`
             : `大人 ${s.adults} 位${s.guestChild ? `＋兒童 ${s.guestChild} 位` : ''}`;
 
+        if (EVENT.groups) {
+            const box = $('groupStats');
+            box.classList.remove('hidden');
+            box.innerHTML = computeGroupStats(cachedRecords).map(g => `
+                <div class="stat-card${g.group === '未分組' ? '' : ' highlight'}">
+                    <div class="stat-label">${escapeHtml(g.group)}（同仁 ${g.staffYes}${g.guests ? `＋攜伴 ${g.guests}` : ''}${g.staffNo ? `，不克 ${g.staffNo}` : ''}）</div>
+                    <div class="stat-val">${g.totalSeat} 位</div>
+                    <div class="stat-sub">${EVENT.adultPrice ? '$' + money(g.cost) : ''}</div>
+                </div>`).join('');
+        }
+
         if (EVENT.capacity) {
             const pct = Math.min(100, Math.round(s.totalSeat / EVENT.capacity * 100));
             $('capacityBox').classList.remove('hidden');
@@ -965,7 +1103,11 @@
 
     function setFilter(f) {
         currentFilter = f;
-        document.querySelectorAll('.filter-chip').forEach(b => b.classList.toggle('active', b.dataset.filter === f));
+        document.querySelectorAll('.filter-chip').forEach(b => {
+            const on = b.dataset.filter === f;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-pressed', String(on));
+        });
         renderList();
     }
 
@@ -976,6 +1118,7 @@
             if (currentFilter === 'yes' && !yes) return false;
             if (currentFilter === 'no' && yes) return false;
             if (currentFilter === 'note' && !r.note) return false;
+            if (currentFilter.startsWith('group:') && groupOf(r.emp_name) !== currentFilter.slice(6)) return false;
             if (q && !(`${r.emp_name} ${r.note || ''}`.toLowerCase().includes(q))) return false;
             return true;
         });
@@ -997,13 +1140,15 @@
                     <div class="record-name-wrap">
                         <span class="record-name">${escapeHtml(r.emp_name)}</span>
                         <span class="tag ${yes ? 'tag-yes' : 'tag-no'}">${escapeHtml(r.attend_status)}</span>
+                        ${EVENT.groups ? `<span class="tag ${groupOf(r.emp_name) === '未分組' ? 'tag-ungrouped' : 'tag-group'}">${escapeHtml(groupOf(r.emp_name))}</span>` : ''}
                         ${mine ? '<span class="tag tag-me">我</span>' : ''}
                     </div>
-                    ${yes ? `<span class="seat-badge">共 ${r.total_seats} 位</span>` : ''}
+                    ${yes ? `<span class="seat-badge">共 ${r.total_seats} 位${recordCost(r) ? ` · $${money(recordCost(r))}` : ''}</span>` : ''}
                 </div>
-                ${yes && (guests.length || r.veg_count) ? `<div class="record-mid">
+                ${yes && (guests.length || r.veg_count || (r.guest_child && EVENT.childPrice == null)) ? `<div class="record-mid">
                     ${guests.length ? `<span>👨‍👩‍👧 攜伴：${guests.join('、')}</span>` : ''}
                     ${r.veg_count ? `<span>🥬 素食 ${r.veg_count} 位</span>` : ''}
+                    ${r.guest_child && EVENT.childPrice == null ? '<span>💰 兒童餐費另計</span>' : ''}
                 </div>` : ''}
                 ${r.note ? `<div class="record-note">💬 ${escapeHtml(r.note)}</div>` : ''}
                 <div class="record-foot">
@@ -1022,14 +1167,17 @@
         const name = btn.dataset.name;
         const pin = prompt(`請輸入管理員密碼以刪除「${name}」的紀錄：`);
         if (pin === null) return;
+        btn.disabled = true;
         try {
-            const ok = await api.remove(id, pin);
+            const ok = await withTimeout(api.remove(id, pin), 15000);
             if (!ok) { showToast('❌ 管理員密碼錯誤'); return; }
             showToast(`🗑️ 已刪除「${name}」`);
             if (name === myName) { myName = null; safeSet(MY_KEY, ''); }
             fetchRecords();
         } catch (err) {
             showToast('❌ 刪除失敗：' + (err.message || err));
+        } finally {
+            btn.disabled = false;
         }
     });
 
@@ -1038,6 +1186,8 @@
         $('adminSection').classList.toggle('hidden', tab !== 'admin');
         $('tabFormBtn').classList.toggle('active', tab === 'form');
         $('tabAdminBtn').classList.toggle('active', tab === 'admin');
+        $('tabFormBtn').setAttribute('aria-selected', String(tab === 'form'));
+        $('tabAdminBtn').setAttribute('aria-selected', String(tab === 'admin'));
         if (tab === 'admin') fetchRecords();
     }
 
@@ -1046,11 +1196,16 @@
     // =========================================================================
     function exportCSV() {
         if (!cachedRecords.length) { showToast('目前無資料可匯出'); return; }
-        const cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-        const head = ['姓名', '是否參加', '攜伴大人', '攜伴兒童', '素食', '該組總人數', '備註', '更新時間'];
+        // 防 CSV 公式注入：以 = + - @ 開頭的內容在 Excel 會被當公式，先加單引號中和
+        const cell = v => {
+            let t = String(v ?? '');
+            if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+            return `"${t.replace(/"/g, '""')}"`;
+        };
+        const head = ['姓名', '組別', '是否參加', '攜伴大人', '攜伴兒童', '素食', '該組總人數', '應付金額', '備註', '更新時間'];
         const rows = cachedRecords.map(r => [
-            r.emp_name, r.attend_status, r.guest_adult, r.guest_child, r.veg_count || 0,
-            r.total_seats, r.note || '', fmtDate(new Date(r.updated_at)),
+            r.emp_name, groupOf(r.emp_name) || '', r.attend_status, r.guest_adult, r.guest_child, r.veg_count || 0,
+            r.total_seats, recordCost(r), r.note || '', fmtDate(new Date(r.updated_at)),
         ].map(cell).join(','));
         const csv = '﻿' + head.map(cell).join(',') + '\r\n' + rows.join('\r\n');
         const link = document.createElement('a');
@@ -1062,27 +1217,44 @@
 
     function buildSummary() {
         const s = computeStats(cachedRecords);
-        const yesList = cachedRecords.filter(r => r.attend_status === '參加');
-        const noList = cachedRecords.filter(r => r.attend_status !== '參加');
+        // 依首次登記時間排序，複製到群組的名單順序才不會每次更新就跳動
+        const byCreated = (a, b) => String(a.created_at || a.updated_at).localeCompare(String(b.created_at || b.updated_at));
+        const yesList = cachedRecords.filter(r => r.attend_status === '參加').sort(byCreated);
+        const noList = cachedRecords.filter(r => r.attend_status !== '參加').sort(byCreated);
         const guestTotal = s.guestAdult + s.guestChild;
 
-        let t = `【${EVENT.shortName} 報名統計】\n`;
+        let t = `【${EVENT.shortName} 報名統計${DEMO ? '（示範資料）' : ''}】\n`;
         t += `📅 ${EVENT.dateText} ${EVENT.timeText}\n📍 ${EVENT.place}\n`;
         t += `📊 總人數：${s.totalSeat} 位（同仁 ${s.staffYes}${guestTotal ? ` + 攜伴 ${guestTotal}（大 ${s.guestAdult}／小 ${s.guestChild}）` : ''}）\n`;
         if (EVENT.askVeg && s.veg) t += `🥬 素食：${s.veg} 位\n`;
         if (EVENT.adultPrice) t += `💰 預估餐費：$${money(s.cost)}${s.guestChild && EVENT.childPrice == null ? '（兒童另計）' : ''}\n`;
         if (EVENT.capacity) t += `🪑 名額：${s.totalSeat} / ${EVENT.capacity}\n`;
-        t += `------------------------\n⭕ 參加（${yesList.length} 組）：\n`;
-        yesList.forEach((r, i) => {
+        const line = (r, i) => {
             const g = [];
             if (r.guest_adult) g.push(`${r.guest_adult}大`);
             if (r.guest_child) g.push(`${r.guest_child}小`);
-            t += `${i + 1}. ${r.emp_name}${g.length ? `（攜伴 ${g.join('')}，共 ${r.total_seats} 位）` : ''}`;
-            if (r.veg_count) t += ` 🥬${r.veg_count}`;
-            if (r.note) t += `［${r.note}］`;
-            t += '\n';
-        });
-        if (noList.length) t += `\n❌ 不克參加（${noList.length} 位）：${noList.map(r => r.emp_name).join('、')}\n`;
+            const pay = recordCost(r);
+            let out = `${i + 1}. ${r.emp_name}（${g.length ? `攜伴 ${g.join('')}，` : ''}共 ${r.total_seats} 位${pay ? `，$${money(pay)}` : ''}${r.guest_child && EVENT.childPrice == null ? '，兒童另計' : ''}）`;
+            if (r.veg_count) out += ` 🥬${r.veg_count}`;
+            if (r.note) out += `［${r.note}］`;
+            return out + '\n';
+        };
+        t += '------------------------\n';
+        if (EVENT.groups) {
+            computeGroupStats(cachedRecords).forEach(gs => {
+                const rows = yesList.filter(r => groupOf(r.emp_name) === gs.group);
+                t += `⭕ ${gs.group}參加（${gs.staffYes} 組，共 ${gs.totalSeat} 位${gs.cost ? `，$${money(gs.cost)}` : ''}）：\n`;
+                rows.forEach((r, i) => { t += line(r, i); });
+                t += '\n';
+            });
+        } else {
+            t += `⭕ 參加（${yesList.length} 組）：\n`;
+            yesList.forEach((r, i) => { t += line(r, i); });
+        }
+        if (noList.length) {
+            const label = r => EVENT.groups ? `${r.emp_name}（${groupOf(r.emp_name)}）` : r.emp_name;
+            t += `❌ 不克參加（${noList.length} 位）：${noList.map(label).join('、')}\n`;
+        }
         t += `\n👉 報名／修改：${location.origin}${location.pathname}`;
         return t;
     }
@@ -1151,6 +1323,10 @@
     // 小工具
     // =========================================================================
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function withTimeout(promise, ms) {
+        return Promise.race([promise, new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('連線逾時，請確認網路後再試（若剛送出，請先看統計名單是否已更新）')), ms))]);
+    }
     function money(n) { return Number(n || 0).toLocaleString('en-US'); }
     function fmtDate(d) {
         const w = '日一二三四五六'[d.getDay()];
@@ -1174,11 +1350,20 @@
     // =========================================================================
     // 啟動
     // =========================================================================
-    $('empName').addEventListener('input', checkNameConflict);
+    $('empName').addEventListener('input', () => { formDirty = true; checkNameConflict(); });
+    $('note').addEventListener('input', () => { formDirty = true; });
     initEventInfo();
-    api.subscribe(scheduleFetch);
+    api.subscribe(scheduleFetch, status => {
+        realtimeOk = status === 'SUBSCRIBED';
+        if (hasLoaded) updateConnStatus();
+    });
     fetchRecords();
     setInterval(updateDeadline, 60e3);
+    // 定時更新當保險（即時同步在 LINE 內建瀏覽器常連不上；資料庫收緊讀取權限後即時推播也會停）
+    // 名單很小，每 45 秒抓一次成本很低；分頁隱藏時不打擾
+    setInterval(() => { if (!DEMO && !document.hidden) fetchRecords(); }, 45e3);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) fetchRecords(); });
+    window.addEventListener('online', () => fetchRecords());
 </script>
 </body>
 </html>

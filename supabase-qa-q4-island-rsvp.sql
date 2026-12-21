@@ -1,26 +1,15 @@
--- 12/22 QA Q4 高雄島語聚餐報名 - Supabase 建表腳本
--- 用法:Supabase 後台 → SQL Editor → New query → 貼上全部 → Run
--- 專案:https://nutkocotbncqxgvjkfxi.supabase.co (與集運系統同專案、不同資料表)
-
-create table if not exists public.qa_q4_island_rsvp (
-  id bigint generated always as identity primary key,
-  emp_name text unique not null,
-  attend_status text not null default '參加',
-  guest_adult int not null default 0,
-  guest_child int not null default 0,
-  total_seats int not null default 0,
-  note text,
-  updated_at timestamptz not null default now()
-);
-
-alter table public.qa_q4_island_rsvp enable row level security;
-
-drop policy if exists "allow all" on public.qa_q4_island_rsvp;
-create policy "allow all" on public.qa_q4_island_rsvp
-  for all using (true) with check (true);
+-- ⚠️ 已停用（2026-12-21）：這是舊版單一活動建表腳本，不要再執行舊版內容。
+-- 舊版建立的 qa_q4_island_rsvp 表開了「任何人可讀寫刪」的 policy，
+-- 資料已搬到共用表 event_rsvp（見 supabase-setup.sql），
+-- 加固與鎖表見 supabase-hardening.sql。
+--
+-- 若你手邊的資料庫還留著舊表，執行下面這段把它鎖起來即可
+-- （資料保留在後台當備份，前端與 anon 都碰不到）：
 
 do $$
 begin
-  alter publication supabase_realtime add table public.qa_q4_island_rsvp;
-exception when others then null;
+  if to_regclass('public.qa_q4_island_rsvp') is not null then
+    execute 'drop policy if exists "allow all" on public.qa_q4_island_rsvp';
+    execute 'revoke all on table public.qa_q4_island_rsvp from anon, authenticated';
+  end if;
 end $$;

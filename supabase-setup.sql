@@ -1,20 +1,29 @@
 -- =====================================================================
 -- 聚餐報名統計（通用版）- Supabase 一次性建置腳本
 -- 用法：Supabase 後台 → SQL Editor → New query → 貼上全部 → Run
--- 可重複執行（不會重建、不會刪資料）。
+-- 可重複執行（不會重建、不會刪資料），但請注意第 6 段搬移的警告。
+-- 已建置過的專案請改跑 supabase-hardening.sql，不要重跑本檔第 6 段。
 --
 -- 設計重點：
 --   1. 所有活動共用一張 event_rsvp 表，用 event_id 區分 → 以後開新活動不用再建表
---   2. 網頁只能「讀」資料；新增/修改/刪除一律走 RPC 函式，由資料庫檢查
---   3. 管理員密碼存在 rsvp_events（網頁讀不到），不再寫死在 HTML 原始碼裡
+--   2. 網頁只能透過 RPC 讀寫，由資料庫檢查；管理員密碼以 bcrypt 雜湊儲存
+--   3. 免登入設計的取捨：知道活動代號的人看得到該活動名單、也能用同名
+--      覆蓋登記。適合公司內部聚餐，不適合放敏感資料。
 -- =====================================================================
 
--- 1) 活動清單（含管理員密碼，前端無法讀取）
+create extension if not exists pgcrypto with schema extensions;
+
+-- 1) 活動清單（含管理員密碼雜湊，前端無法讀取）
 create table if not exists public.rsvp_events (
-  event_id   text primary key,
-  admin_pin  text not null,
-  created_at timestamptz not null default now()
+  event_id       text primary key,
+  admin_pin      text,              -- 舊版明文欄位，僅供相容；新活動請用 admin_pin_hash
+  admin_pin_hash text,
+  deadline       timestamptz,       -- 報名截止（資料庫把關）；null = 不截止
+  created_at     timestamptz not null default now()
 );
+alter table public.rsvp_events add column if not exists admin_pin_hash text;
+alter table public.rsvp_events add column if not exists deadline timestamptz;
+alter table public.rsvp_events alter column admin_pin drop not null;
 alter table public.rsvp_events enable row level security;
 -- 不建立任何 policy → anon 完全無法讀寫此表
 
@@ -34,13 +43,31 @@ create table if not exists public.event_rsvp (
   unique (event_id, emp_name)
 );
 create index if not exists event_rsvp_event_idx on public.event_rsvp (event_id);
+create index if not exists event_rsvp_event_updated_idx
+  on public.event_rsvp (event_id, updated_at desc);
 
 alter table public.event_rsvp enable row level security;
 drop policy if exists "public read" on public.event_rsvp;
 create policy "public read" on public.event_rsvp for select using (true);
--- 只開放讀取；寫入一律透過下面的函式
+-- 只開放讀取（即時推播需要）；寫入一律透過下面的函式。
+-- 名單查詢優先走 rsvp_list RPC；確認新版網頁正常後，可依
+-- supabase-hardening.sql 第 7 段收掉這條 public read。
 
--- 3) 送出 / 更新報名（同活動同姓名 → 覆蓋更新）
+-- 3) 名單查詢（只回傳指定活動，不能一次撈走所有活動）
+create or replace function public.rsvp_list(p_event_id text)
+returns setof public.event_rsvp
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select * from public.event_rsvp
+   where event_id = p_event_id
+   order by updated_at desc
+   limit 1000;
+$$;
+
+-- 4) 送出 / 更新報名（同活動同姓名 → 覆蓋更新；截止時間由資料庫把關）
 create or replace function public.rsvp_submit(
   p_event_id text,
   p_name     text,
@@ -55,16 +82,21 @@ security definer
 set search_path = public
 as $$
 declare
-  v_name  text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
-  v_yes   boolean := (p_attend = '參加');
-  v_adult int := case when v_yes then greatest(0, least(20, coalesce(p_adult, 0))) else 0 end;
-  v_child int := case when v_yes then greatest(0, least(20, coalesce(p_child, 0))) else 0 end;
-  v_total int := case when v_yes then 1 + v_adult + v_child else 0 end;
-  v_veg   int := greatest(0, least(v_total, coalesce(p_veg, 0)));
-  v_row   public.event_rsvp;
+  v_name     text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
+  v_yes      boolean := (p_attend = '參加');
+  v_adult    int := case when v_yes then greatest(0, least(20, coalesce(p_adult, 0))) else 0 end;
+  v_child    int := case when v_yes then greatest(0, least(20, coalesce(p_child, 0))) else 0 end;
+  v_total    int := case when v_yes then 1 + v_adult + v_child else 0 end;
+  v_veg      int := greatest(0, least(v_total, coalesce(p_veg, 0)));
+  v_deadline timestamptz;
+  v_row      public.event_rsvp;
 begin
-  if not exists (select 1 from public.rsvp_events where event_id = p_event_id) then
+  select deadline into v_deadline from public.rsvp_events where event_id = p_event_id;
+  if not found then
     raise exception '活動不存在：%', p_event_id;
+  end if;
+  if v_deadline is not null and now() > v_deadline then
+    raise exception '報名已截止，如需異動請直接聯絡主辦人';
   end if;
   if v_name = '' or char_length(v_name) > 30 then
     raise exception '姓名需為 1~30 字';
@@ -91,28 +123,38 @@ begin
   return v_row;
 end $$;
 
--- 4) 管理員刪除（在資料庫端比對密碼）
+-- 5) 管理員刪除（在資料庫端比對密碼雜湊；回傳是否真的刪到一筆）
 create or replace function public.rsvp_delete(p_event_id text, p_id bigint, p_pin text)
 returns boolean
 language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_count int;
 begin
-  if not exists (select 1 from public.rsvp_events
-                 where event_id = p_event_id and admin_pin = p_pin) then
+  if not exists (
+    select 1 from public.rsvp_events
+     where event_id = p_event_id
+       and ((admin_pin_hash is not null
+             and admin_pin_hash = extensions.crypt(coalesce(p_pin, ''), admin_pin_hash))
+         or (admin_pin_hash is null and admin_pin = p_pin))
+  ) then
     return false;
   end if;
   delete from public.event_rsvp where id = p_id and event_id = p_event_id;
-  return true;
+  get diagnostics v_count = row_count;
+  return v_count > 0;
 end $$;
 
+revoke all on function public.rsvp_list(text) from public;
 revoke all on function public.rsvp_submit(text, text, text, int, int, int, text) from public;
 revoke all on function public.rsvp_delete(text, bigint, text) from public;
+grant execute on function public.rsvp_list(text) to anon, authenticated;
 grant execute on function public.rsvp_submit(text, text, text, int, int, int, text) to anon, authenticated;
 grant execute on function public.rsvp_delete(text, bigint, text) to anon, authenticated;
 
--- 5) 即時同步
+-- 即時同步
 do $$
 begin
   alter publication supabase_realtime add table public.event_rsvp;
@@ -121,10 +163,14 @@ end $$;
 
 -- =====================================================================
 -- 6) 本次活動：12/22 島語聚餐（並把舊表 qa_q4_island_rsvp 的資料搬過來）
---    ⚠️ 管理員密碼 '1222' 已經出現在舊版網頁原始碼裡，建議改成新的
+--    ★ 執行前必改：把下面 '請改成你的長密碼' 換成你自己的密碼
+--      （至少 8 碼、不要用日期），改完再執行；密碼不要 commit 進 repo。
+--    ⚠️ 搬移段落只在第一次建置時需要。之後若已用管理員密碼刪過紀錄，
+--      再重跑這段會把舊表裡的紀錄搬回來（已刪除的會復活）。
 -- =====================================================================
-insert into public.rsvp_events (event_id, admin_pin)
-values ('2026-1222-qa-island', '1222')
+insert into public.rsvp_events (event_id, admin_pin_hash)
+values ('2026-1222-qa-island',
+        extensions.crypt('請改成你的長密碼', extensions.gen_salt('bf')))
 on conflict (event_id) do nothing;
 
 do $$
@@ -143,6 +189,9 @@ begin
       note          = excluded.note,
       updated_at    = excluded.updated_at
     where excluded.updated_at > public.event_rsvp.updated_at;
+    -- 搬完立刻鎖住舊表，不再讓任何人讀寫刪
+    execute 'drop policy if exists "allow all" on public.qa_q4_island_rsvp';
+    execute 'revoke all on table public.qa_q4_island_rsvp from anon, authenticated';
   end if;
 end $$;
 
@@ -150,8 +199,15 @@ end $$;
 -- 以後開新活動：只要執行這一行（改成新的活動代號與密碼），
 -- 再把 index.html 最上方 EVENT 設定的 id 改成同一個代號即可。
 --
---   insert into public.rsvp_events (event_id, admin_pin) values ('2027-0315-xxx', '你的密碼');
+--   insert into public.rsvp_events (event_id, admin_pin_hash)
+--   values ('2027-0315-xxx', extensions.crypt('你的長密碼', extensions.gen_salt('bf')));
 --
 -- 修改密碼：
---   update public.rsvp_events set admin_pin = '新密碼' where event_id = '2026-1222-qa-island';
+--   update public.rsvp_events
+--      set admin_pin_hash = extensions.crypt('新密碼', extensions.gen_salt('bf')),
+--          admin_pin = null
+--    where event_id = '2026-1222-qa-island';
+-- 設定報名截止（跟 index.html 的 EVENT.deadline 一致）：
+--   update public.rsvp_events set deadline = '2026-12-15T23:59:00+08:00'
+--    where event_id = '2026-1222-qa-island';
 -- =====================================================================
